@@ -121,19 +121,35 @@ function toast(s){let el=$('toast');el.textContent=s;el.classList.remove('hide')
 function setTab(name){currentTab=name;for(const el of document.querySelectorAll('.tab'))el.classList.toggle('active',el.dataset.tab===name);for(const key of ['coverage','weak','formula','results','notes','history'])$(key+'Tab').classList.toggle('hide',key!==name);$('quizTab').classList.remove('hide');if(name==='coverage')renderCoverage();if(name==='weak')renderWeak();if(name==='results')renderHistory();if(name==='notes')renderNotes();if(name==='history')renderPastQuestions();if(name==='quiz'){$('extraPanel').open=false;return;}$('extraPanel').open=true;requestAnimationFrame(()=>document.querySelector('.tool-navigation').scrollIntoView({behavior:'smooth',block:'start'}));}
 function lessonHtml(cls){const [title,points,note]=lessons[String(cls)];return `<div class="lesson"><div class="eyebrow">Quick lesson • Class ${cls}</div><h2 style="margin:5px 0 9px">${safe(title)}</h2><ul>${points.map(p=>`<li>${safe(p)}</li>`).join('')}</ul><div class="callout"><b>Formula-sheet check:</b> ${safe(note.join(' '))}</div></div>`;}
 function introMessage(text){$('quizBody').classList.add('hide');$('endSession').classList.add('hide');$('intro').classList.remove('hide');$('intro').innerHTML=text;}
-function welcome(){setTab('quiz');const resumable=Boolean(state.activeSession?.ids?.length);introMessage(`<div class="row between"><span class="pill good">✓ INVENTORY Z-RETEST COMPLETE</span><span class="small">146 questions · 25 lecture classes</span></div><h2 style="margin-top:12px">${resumable?'Resume your saved Class 17 work':'Class 17: Sourcing & Procurement'}</h2><p class="muted">${resumable?'Your saved quiz session is ready, including previous answers and notes.':'Your confirmed inventory retests are recorded as correct. Sourcing begins with the first question you have not yet answered. Guessed answers are preserved for later retesting.'}</p><div class="row"><button class="btn" id="welcomeStart">${resumable?'Resume saved quiz →':'Begin Class 17 →'}</button><button class="btn secondary" id="welcomeClasses">Browse lecture map</button></div>`);$('welcomeStart').onclick=resumable?resumeSaved:startRecommended;$('welcomeClasses').onclick=()=>setTab('coverage');}
+function welcome(){setTab('quiz');const resumable=Boolean(state.activeSession?.ids?.length);introMessage(`<div class="row between"><span class="pill good">✓ INVENTORY Z-RETEST COMPLETE</span><span class="small">146 questions · 25 lecture classes</span></div><h2 style="margin-top:12px">${resumable?'Resume your Class 17 study session':'Class 17: Sourcing & Procurement'}</h2><p class="muted">Your earlier answers, notes, and score are preserved. <b>Q24 and Q25 have been returned to the Class 17 sequence for a fresh attempt</b> (your earlier guessed answers remain recorded). Other questions are unchanged.</p><div class="row"><button class="btn" id="welcomeStart">${resumable?'Resume saved quiz →':'Begin Class 17 →'}</button><button class="btn secondary" id="welcomeClasses">Browse lecture map</button></div>`);$('welcomeStart').onclick=resumable?resumeSaved:startRecommended;$('welcomeClasses').onclick=()=>setTab('coverage');}
 function persistSession(){state.activeSession=session?JSON.parse(JSON.stringify(session)):null;save()}
-function resumeSaved(){if(!state.activeSession?.ids?.length){startRecommended();return;}session=JSON.parse(JSON.stringify(state.activeSession));setTab('quiz');$('intro').classList.add('hide');$('endSession').classList.add('hide');$('quizBody').classList.remove('hide');renderQuestion()}
+function putQ24Q25BackInSavedSession(){
+ // One-time migration of a pre-existing Class 17 session. Preserve all answered items and cursor.
+ const key='q24q25Class17ReviewQueued_20261214';
+ if(state.statusFlags[key])return;
+ const current=state.activeSession;
+ if(!current||current.kind!=='recommended'||!Array.isArray(current.ids))return;
+ const missing=['q024','q025'].filter(id=>!current.ids.includes(id)&&!current.answers?.[id]);
+ if(missing.length){
+   const pos=Math.max(0,Math.min(current.ids.length,Number(current.i)||0));
+   current.ids.splice(pos,0,...missing);
+ }
+ state.statusFlags[key]=true;save();
+}
+function resumeSaved(){if(!state.activeSession?.ids?.length){startRecommended();return;}putQ24Q25BackInSavedSession();session=JSON.parse(JSON.stringify(state.activeSession));setTab('quiz');$('intro').classList.add('hide');$('endSession').classList.add('hide');$('quizBody').classList.remove('hide');renderQuestion()}
 
 function startItems(ids,kind='custom',opts={}){ids=ids.filter(id=>qs.some(q=>q.id===id));if(!ids.length){toast('No new questions are available for this selection.');return;}session={kind,ids,i:0,correct:0,missed:[],guessed:[],answers:{},breakBefore:opts.breakBefore??null,breakShown:false};persistSession();setTab('quiz');$('intro').classList.add('hide');$('endSession').classList.add('hide');$('quizBody').classList.remove('hide');renderQuestion();}
 const findQ=(cls,concept,condition=()=>true)=>qs.find(q=>+q.cls===cls&&q.concept===concept&&condition(q));
 function startRecommended(){
+ const key='q24q25Class17ReviewQueued_20261214';
  const sourcing=qs.filter(q=>+q.cls===17 && !seen(q)).map(q=>q.id);
  const done=qs.filter(q=>+q.cls===17 && seen(q)).map(q=>q.id);
- // Do not repeat previously answered sourcing items just to get to the next one.
- const ids=sourcing.length?sourcing:done;
+ // Q24 and Q25 were recorded as guessed. Bring both back once, before new Sourcing questions.
+ const redo=state.statusFlags[key]?[]:['q024','q025'];
+ const ids=[...redo,...(sourcing.length?sourcing:done)].filter((id,i,a)=>a.indexOf(id)===i);
+ if(redo.length){state.statusFlags[key]=true;save();}
  startItems(ids,'recommended');
- if(session){introMessage(`${lessonHtml(17)}<p class="small">Your completed z-score retests are saved as correct. Earlier Class 17 guesses are still on your review list. The quiz begins at your first unanswered Sourcing item.</p><button class="btn" id="beginClass17">Begin Class 17 →</button>`);
+ if(session){introMessage(`${lessonHtml(17)}<p class="small">Previously guessed Q24 and Q25 are back in your Class 17 quiz, ahead of new Sourcing questions. Earlier attempts and notes remain saved. Your completed negative z-score retests remain correct.</p><button class="btn" id="beginClass17">Begin Class 17 →</button>`);
  $('beginClass17').onclick=()=>{$('intro').classList.add('hide');$('endSession').classList.add('hide');$('quizBody').classList.remove('hide');renderQuestion();};}
 }
 function startComprehensive(){const arr=courseOrder.flatMap(c=>qs.filter(q=>+q.cls===c&&!seen(q)).concat(qs.filter(q=>+q.cls===c&&seen(q))));startItems(arr.map(q=>q.id),'comprehensive');}
