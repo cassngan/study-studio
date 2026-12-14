@@ -219,7 +219,16 @@ function groups(){
  const a=group(KEY(q));if((n.updatedAt||'')>a.at)a.at=n.updatedAt
  const parts=[]
  function add(t,p=''){if(!t||a.used.has(t.trim()))return;a.used.add(t.trim());parts.push(p+t)}
- if(n.main)add(q.why)
+ if(n.full){
+ parts.push(...q.options.map((v,j)=>'ABCDE'[j]+'. '+v+(j===q.answer?' ✓ Correct':'')))
+ for(let key of refKeys(q)){
+ const f=officialFormulaRefs[key]
+ const plain=t=>t.replace(/<br\s*\/?>/gi,' · ').replace(/<sub>/gi,'_').replace(/<sup>/gi,'^').replace(/<[^>]*>/g,'')
+ add(f.name+' (sheet p. '+f.page+') — '+plain(f.formula)+' · '+plain(f.vars))
+ }
+ parts.push('Source · '+q.source)
+}
+if(n.main)add(q.why,'Main explanation · ')
  for(let j of n.selected||[])add(q.details[j],'ABCDE'[j]+'. ')
  for(let t of savedTerms(n))a.terms.add(t)
  a.rows.push({q,n,parts})
@@ -396,7 +405,15 @@ function storeNote(q,indices,includeMain=false,reason='Saved explanation'){
  const prior=old.reason||'';old.reason=prior.includes(reason)?prior:[prior,reason].filter(Boolean).join('; ');
  old.updatedAt=new Date().toISOString();state.notes[q.id]=old;save();stats();toast('Saved to your weak notes.');
 }
-function autoNote(q,choice,guessed=false){if(choice===q.answer&&!guessed)return;storeNote(q,[],true,choice===-1?'I did not know this':guessed?'Guessed / uncertain':'Missed question')}
+function autoNote(q,choice,guessed=false){if(choice===q.answer&&!guessed)return;if(choice===-1){
+ storeNote(q,q.options.map((_,i)=>i),true,'Teach Me')
+ const n=noteFor(q.id)
+ n.terms={...n.terms,...definitions(q)}
+ n.full=true
+ save()
+ return
+}
+storeNote(q,[],true,guessed?'Guessed / uncertain':'Missed question')}
 
 
 
@@ -446,7 +463,7 @@ function startClassFreshRetest(cls){
 
 function renderFeedback(q,k){const ok=k===q.answer;const note=noteFor(q.id);const selected=new Set(note?.selected||[]);
  $('feedback').className='feedback '+(ok?'good':'bad');
- $('feedback').innerHTML=`<b>${ok?'Correct.':'Correct answer: '+('ABCDE'[q.answer])+'. '+safe(q.options[q.answer])}</b><p>${markAcronyms(q.why)}</p><h3>Why every answer choice is right or wrong</h3><ul class="explained-list">${q.details.map((txt,j)=>`<li><div class="explanation-line"><div><strong>${'ABCDE'[j]}. ${j===q.answer?'Correct:':'Incorrect:'}</strong> ${markAcronyms(txt)}</div><label class="note-toggle"><input type="checkbox" class="note-choice" data-note-index="${j}" ${selected.has(j)?'checked':''}>Add to notes</label></div></li>`).join('')}</ul>${acronymGuide(q,true)}<div class="source-meta"><b>Source:</b> ${safe(q.source)}. ${q.formula?(refKeys(q).length?'The official sheet equation is visible above.':'This calculation is not printed on your official six-page formula sheet.'):'Concept/application question.'}</div><div class="note-tools"><span class="small">Save explanations for anything you're unsure about:</span><div class="row"><button class="btn secondary mini" id="addSelectedNotes">Add checked to Notes</button><button class="btn mini" id="addAllNotes">Add all to Notes</button><button class="btn secondary mini" id="openNotesNow">View notes ↓</button></div></div><label for="myCue">Personal note · autosaves</label><textarea rows="3" id="myCue" placeholder="What should you remember next time?"></textarea>`;
+ $('feedback').innerHTML=`<b>${ok?'Correct.':'Correct answer: '+('ABCDE'[q.answer])+'. '+safe(q.options[q.answer])}</b><p>${markAcronyms(q.why)}</p><h3>Why every answer choice is right or wrong</h3><ul class="explained-list">${q.details.map((txt,j)=>`<li><div class="explanation-line"><div><strong>${'ABCDE'[j]}. ${j===q.answer?'Correct:':'Incorrect:'}</strong> ${markAcronyms(txt)}</div><label class="note-toggle"><input type="checkbox" class="note-choice" data-note-index="${j}" ${selected.has(j)?'checked':''}>Add to notes</label></div></li>`).join('')}</ul>${acronymGuide(q,true)}<div class="source-meta"><b>Source:</b> ${safe(q.source)}. ${q.formula?(refKeys(q).length?'The official sheet equation is visible above.':'This calculation is not printed on your official six-page formula sheet.'):'Concept/application question.'}</div><div class="note-tools"><span class="small">${k===-1&&note?.full?'Teach Me saved this question, all choices and explanations, and available references.':'Choose explanations to save.'}</span><div class="row"><button class="btn secondary mini" id="addSelectedNotes">Add checked to Notes</button><button class="btn mini" id="addAllNotes">Add all to Notes</button><button class="btn secondary mini" id="openNotesNow">View notes ↓</button></div></div><label for="myCue">Personal note · autosaves</label><textarea rows="3" id="myCue" placeholder="What should you remember next time?"></textarea>`;
  bindNotes(q);
 
 
@@ -570,7 +587,7 @@ function mergedState(old,inc){
  if(!lookup.has(id)||!n)continue;
  const prev=s.notes[id]||{},picked=[...new Set([...(prev.selected||[]),...(n.selected||[])])].filter(i=>Number.isInteger(i)&&i>=0&&i<lookup.get(id).options.length);
  const custom=String(prev.custom||''),other=String(n.custom||'');
- s.notes[id]={...n,...prev,qid:id,main:!!(prev.main||n.main),selected:picked.sort(),terms:{...n.terms,...prev.terms},custom:custom.includes(other)?custom:[custom,other].filter(Boolean).join('\n\n')}
+ s.notes[id]={...n,...prev,qid:id,full:!!(prev.full||n.full),main:!!(prev.main||n.main),selected:picked.sort(),terms:{...n.terms,...prev.terms},custom:custom.includes(other)?custom:[custom,other].filter(Boolean).join('\n\n')}
  }
  s.sessions=[...new Map([...inc.sessions,...s.sessions].map(x=>[[x.at,x.kind,x.ids].join('|'),x])).values()].sort((a,b)=>String(b.at).localeCompare(String(a.at)));
  let used=new Set();const all=[old.activeSession,old.returnSession,...(old.stack||[]).slice().reverse(),inc.activeSession,inc.returnSession,...(inc.stack||[]).slice().reverse()].filter(v=>v?.ids?.length&&v.ids.every(id=>lookup.has(id))&&!used.has(JSON.stringify(v))&&used.add(JSON.stringify(v))).map(v=>upgrade(clone(v)));
@@ -683,10 +700,10 @@ document.body.dispatchEvent(new KeyboardEvent('keydown',{key:'5',bubbles:true}))
 click('guessedBox');check(state.records[currentId].guessed,'guess');
 click('addAllNotes');check(noteFor(currentId).selected.length===5,'all notes');
 $('myCue').focus();$('myCue').value='test cue';$('myCue').dispatchEvent(new Event('input'));for(let key of ['Enter','ArrowRight','ArrowLeft'])$('myCue').dispatchEvent(new KeyboardEvent('keydown',{key,bubbles:true}));check(currentId===interrupted&&JSON.parse(storage.getItem(STORE)).notes[interrupted].custom==='test cue','typing');
-click('prevBtn');check(currentId==='q036','previous');click('nextBtn');click('conceptRetestBtn');check(currentId!==interrupted&&!state.records[currentId],'fresh');click('idkBtn');click('nextBtn');click('returnInterruptedQuiz');check(currentId===interrupted&&$('myCue').value==='test cue','return');
+click('prevBtn');check(currentId==='q036','previous');click('nextBtn');click('conceptRetestBtn');check(currentId!==interrupted&&!state.records[currentId],'fresh');click('idkBtn');check(noteFor(currentId).full&&noteFor(currentId).selected.length===5,'Teach Me five options');click('nextBtn');click('returnInterruptedQuiz');check(currentId===interrupted&&$('myCue').value==='test cue','return');
 click('exitBtn');click('welcomeStart');check(currentId===interrupted,'resume');
 setTab('coverage');check($('mapRows').children.length===topics.length,'matrix');document.querySelector('[data-class-retest="18"]').click();check(session.ids.length>=34&&new Set(session.ids.map(id=>KEY(lookup.get(id)))).size===session.ids.length,'class retest');
-startItems(['q010'],'test');click('idkBtn');check(!$('inlineFormula').classList.contains('hide')&&$('options').children.length===4,'4 choices plus formula');document.querySelector('.termChoice').click();click('addSelectedNotes');check(savedTerms(noteFor('q010')).length===1,'term selection');click('addAllNotes');check(savedTerms(noteFor('q010')).length>=3,'all terms');setTab('notes');check(notesText().includes('test cue'),'notes export');
+startItems(['q010'],'test');click('idkBtn');check(!$('inlineFormula').classList.contains('hide')&&$('options').children.length===4,'4 choices plus formula');let taught=noteFor('q010'),example=lookup.get('q010');check(taught.full&&taught.main&&taught.selected.length===4&&savedTerms(taught).length===Object.keys(definitions(example)).length&&example.options.every(t=>notesText().includes(t))&&notesText().includes(officialFormulaRefs[refKeys(example)[0]].name),'Teach Me automatic save');click('addSelectedNotes');check(taught.selected.length===4,'no duplicate choices');click('addAllNotes');check(savedTerms(noteFor('q010')).length>=3,'all terms');setTab('notes');check(notesText().includes('test cue'),'notes export');
 check(createSafetyBackup()&&JSON.parse(storage.getItem(BACKUP_STORE)).state.records.q010,'safety copy');
 const inc=clone(state);inc.notes.q010.custom='new';inc.records.q036.lastAt='2000';inc.records.q036.choice=0;let mer=mergedState(state,inc);check(mer.notes.q010.custom==='new'&&mer.records.q036.choice===2,'merge');
 startCourseFreshRetest(false);check(session.ids.every(id=>!state.records[id]),'course fresh');startCourseFreshRetest(true);check(session.ids.every(id=>lookup.get(id).cls>=15),'post only');
