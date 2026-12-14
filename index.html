@@ -121,7 +121,7 @@ function toast(s){let el=$('toast');el.textContent=s;el.classList.remove('hide')
 function setTab(name){currentTab=name;for(const el of document.querySelectorAll('.tab'))el.classList.toggle('active',el.dataset.tab===name);for(const key of ['coverage','weak','formula','results','notes','history'])$(key+'Tab').classList.toggle('hide',key!==name);$('quizTab').classList.remove('hide');if(name==='coverage')renderCoverage();if(name==='weak')renderWeak();if(name==='results')renderHistory();if(name==='notes')renderNotes();if(name==='history')renderPastQuestions();if(name==='quiz'){$('extraPanel').open=false;return;}$('extraPanel').open=true;requestAnimationFrame(()=>document.querySelector('.tool-navigation').scrollIntoView({behavior:'smooth',block:'start'}));}
 function lessonHtml(cls){const [title,points,note]=lessons[String(cls)];return `<div class="lesson"><div class="eyebrow">Quick lesson • Class ${cls}</div><h2 style="margin:5px 0 9px">${safe(title)}</h2><ul>${points.map(p=>`<li>${safe(p)}</li>`).join('')}</ul><div class="callout"><b>Formula-sheet check:</b> ${safe(note.join(' '))}</div></div>`;}
 function introMessage(text){$('quizBody').classList.add('hide');$('endSession').classList.add('hide');$('intro').classList.remove('hide');$('intro').innerHTML=text;}
-function welcome(){setTab('quiz');const resumable=Boolean(state.activeSession?.ids?.length);introMessage(`<div class="row between"><span class="pill good">✓ INVENTORY Z-RETEST COMPLETE</span><span class="small">337 questions · 25 lecture classes</span></div><h2 style="margin-top:12px">${resumable?'Resume your Class 17 study session':'Class 17: Sourcing & Procurement'}</h2><p class="muted">Your earlier answers, notes, and score are preserved. <b>Q24 and Q25 have been returned to the Class 17 sequence for a fresh attempt</b> (your earlier guessed answers remain recorded). Other questions are unchanged.</p><div class="row"><button class="btn" id="welcomeStart">${resumable?'Resume saved quiz →':'Begin Class 17 →'}</button><button class="btn secondary" id="welcomeClasses">Browse lecture map</button></div>`);$('welcomeStart').onclick=resumable?resumeSaved:startRecommended;$('welcomeClasses').onclick=()=>setTab('coverage');}
+function welcome(){setTab('quiz');const resumable=Boolean(state.activeSession?.ids?.length),upcoming=nextStudyClass(),cls=upcoming||17;introMessage(`<div class="row between"><span class="pill good">✓ INVENTORY Z-RETEST COMPLETE</span><span class="small">${qs.length} questions · 25 lecture classes</span></div><h2 style="margin-top:12px">${resumable?'Resume your saved study session':'Next class: '+cls+' — '+safe(lessons[String(cls)][0])}</h2><p class="muted">Every lecture starts with one challenging question per untested concept. Additional unused variants stay reserved for immediate and full-class retests. Your saved answers, scores and weak notes are preserved.</p><div class="row"><button class="btn" id="welcomeStart">${resumable?'Resume saved quiz →':'Continue study plan →'}</button><button class="btn secondary" id="welcomeClasses">Browse lecture map & retests</button></div>`);$('welcomeStart').onclick=resumable?resumeSaved:startRecommended;$('welcomeClasses').onclick=()=>setTab('coverage');}
 function persistSession(){state.activeSession=session?JSON.parse(JSON.stringify(session)):null;save()}
 function putQ24Q25BackInSavedSession(){
  // One-time migration of a pre-existing Class 17 session. Preserve all answered items and cursor.
@@ -140,21 +140,57 @@ function resumeSaved(){if(!state.activeSession?.ids?.length){startRecommended();
 
 function startItems(ids,kind='custom',opts={}){ids=ids.filter(id=>qs.some(q=>q.id===id));if(!ids.length){toast('No new questions are available for this selection.');return;}session={kind,ids,i:0,correct:0,missed:[],guessed:[],answers:{},breakBefore:opts.breakBefore??null,breakShown:false};persistSession();setTab('quiz');$('intro').classList.add('hide');$('endSession').classList.add('hide');$('quizBody').classList.remove('hide');renderQuestion();}
 const findQ=(cls,concept,condition=()=>true)=>qs.find(q=>+q.cls===cls&&q.concept===concept&&condition(q));
+
+function classTopicSeed(cls,includeAttempted=false){
+ const arr=qs.filter(q=>+q.cls===+cls);
+ const concepts=[...new Set(arr.map(q=>q.concept))];
+ return concepts.map(concept=>{
+  const pool=arr.filter(q=>q.concept===concept);
+  if(!includeAttempted&&pool.some(seen))return null;
+  const left=pool.filter(q=>!seen(q));
+  const choices=left.length?left:(includeAttempted?pool:[]);
+  return choices.slice().sort((a,b)=>{
+    const rank=x=>(x.difficulty==='exam-level'?20:0)+(x.retestFor?1:0);
+    return rank(b)-rank(a);
+  })[0];
+ }).filter(Boolean);
+}
+function nextStudyClass(){
+ const order=[17,18,19,20,21,22,23,24,25,26,1,2,3,4,5,6,7,8,9,10,11,12,13,15,16];
+ const redoNeeded=!state.statusFlags.q24q25Class17ReviewQueued_20261214;
+ if(redoNeeded)return 17;
+ return order.find(cls=>classTopicSeed(cls).length)||null;
+}
 function startRecommended(){
+ const cls=nextStudyClass();
+ if(!cls){setTab('coverage');toast('All concepts have an initial attempt. Use class retests or full-course retest for new scenarios.');return;}
+ const seed=classTopicSeed(cls).map(q=>q.id);
  const key='q24q25Class17ReviewQueued_20261214';
- const sourcing=qs.filter(q=>+q.cls===17 && !seen(q)).map(q=>q.id);
- const done=qs.filter(q=>+q.cls===17 && seen(q)).map(q=>q.id);
- // Q24 and Q25 were recorded as guessed. Bring both back once, before new Sourcing questions.
- const redo=state.statusFlags[key]?[]:['q024','q025'];
- const ids=[...redo,...(sourcing.length?sourcing:done)].filter((id,i,a)=>a.indexOf(id)===i);
+ const redo=cls===17&&!state.statusFlags[key]?['q024','q025']:[];
+ const ids=[...new Set([...redo,...seed])];
  if(redo.length){state.statusFlags[key]=true;save();}
  startItems(ids,'recommended');
- if(session){introMessage(`${lessonHtml(17)}<p class="small">Previously guessed Q24 and Q25 are back in your Class 17 quiz, ahead of new Sourcing questions. Earlier attempts and notes remain saved. Your completed negative z-score retests remain correct.</p><button class="btn" id="beginClass17">Begin Class 17 →</button>`);
- $('beginClass17').onclick=()=>{$('intro').classList.add('hide');$('endSession').classList.add('hide');$('quizBody').classList.remove('hide');renderQuestion();};}
+ if(session){introMessage(`${lessonHtml(cls)}<p class="small">Class ${cls}: one challenge per new topic. Other question versions are held for fresh retests. Previous scores and notes remain saved.</p><button class="btn" id="beginRecommended">Begin Class ${cls} →</button>`);
+ $('beginRecommended').onclick=()=>{$('intro').classList.add('hide');$('endSession').classList.add('hide');$('quizBody').classList.remove('hide');renderQuestion();};}
 }
-function startComprehensive(){const arr=courseOrder.flatMap(c=>qs.filter(q=>+q.cls===c&&!seen(q)).concat(qs.filter(q=>+q.cls===c&&seen(q))));startItems(arr.map(q=>q.id),'comprehensive');}
-function startFocus(){let post=qs.filter(q=>+q.cls>=15 && +q.cls<=26);post.sort((a,b)=>{const ta=topicWeak(KEY(a))?-2:(!seen(a)?-1:1),tb=topicWeak(KEY(b))?-2:(!seen(b)?-1:1);return ta-tb || (+a.cls)-(+b.cls)});startItems(post.slice(0,16).map(q=>q.id),'focused');}
-function startClass(cls){const arr=qs.filter(q=>+q.cls===+cls);const first=arr.length?arr[0]:null;if(!first)return;introMessage(`${lessonHtml(cls)}<p class="small">${arr.length} exam-style questions. Your answers are saved after each question.</p><button class="btn" id="lessonStart">Begin Class ${cls} quiz →</button>`);setTab('quiz');$('lessonStart').onclick=()=>startItems(arr.map(q=>q.id),'class'+cls);}
+function startComprehensive(){
+ const order=[17,18,19,20,21,22,23,24,25,26,15,16,1,2,3,4,5,6,7,8,9,10,11,12,13];
+ const arr=order.flatMap(c=>classTopicSeed(c,true));
+ startItems(arr.map(q=>q.id),'comprehensive');
+}
+function startFocus(){
+ let post=qs.filter(q=>+q.cls>=15 && +q.cls<=26);
+ post.sort((a,b)=>{const ta=topicWeak(KEY(a))?-2:(!seen(a)?-1:1),tb=topicWeak(KEY(b))?-2:(!seen(b)?-1:1);return ta-tb || (+a.cls)-(+b.cls) || (a.difficulty==='exam-level'?-1:1)});
+ const picked=[],groups=new Set();
+ for(const q of post){const k=KEY(q);if(groups.has(k))continue;groups.add(k);picked.push(q);if(picked.length>=16)break;}
+ startItems(picked.map(q=>q.id),'focused');
+}
+function startClass(cls){
+ const options=classTopicSeed(cls);
+ if(!options.length){setTab('coverage');toast('Initial questions for Class '+cls+' already attempted. Use Retest to draw unused variants.');return;}
+ introMessage(`${lessonHtml(cls)}<p class="small">${options.length} new learning objectives. Extra question variants are reserved for retests.</p><button class="btn" id="lessonStart">Begin Class ${cls} →</button>`);
+ setTab('quiz');$('lessonStart').onclick=()=>startItems(options.map(q=>q.id),'class'+cls);
+}
 
 // Offline in-question formula reference derived directly from the professor's sheet.
 const officialFormulaRefs={"turnover":{"page":5,"name":"Inventory turnover","formula":"Inventory Turnover = $ Cost of goods sold / $ Avg inventory at cost<br>= $ Net sales / $ Avg inventory at selling price<br>= Units sales / Avg inventory in units","vars":"Use matching valuation units in numerator and denominator (cost with cost, selling price with selling price, or units with units)."},"days":{"page":5,"name":"Days of supply","formula":"Days of Supply = Current inventory / Expected daily sales","vars":"Current inventory = stock currently available; expected daily sales = anticipated units sold per day."},"eoq":{"page":5,"name":"Economic Order Quantity (EOQ)","formula":"EOQ = √(2 × D × C<sub>o</sub> / (U × C<sub>i</sub>))","vars":"<b>D</b> = annual demand; <b>C<sub>o</sub></b> = cost per order; <b>U</b> = unit cost; <b>C<sub>i</sub></b> = annual carrying-cost percentage."},"tac":{"page":5,"name":"Total Acquisition Cost (TAC)","formula":"TAC = C<sub>o</sub> × (D/Q) + U × C<sub>i</sub> × (Q/2)","vars":"<b>C<sub>o</sub></b> = cost per order; <b>D</b> = annual demand; <b>Q</b> = order quantity; <b>U</b> = unit cost; <b>C<sub>i</sub></b> = yearly carrying-cost percentage. First term is annual ordering cost; second is annual holding cost."},"ropFixed":{"page":5,"name":"Reorder point — no variability","formula":"ROP = d × t","vars":"<b>d</b> = demand per time period; <b>t</b> = supplier lead time in the same periods. <b>ROP</b> = inventory position at which to reorder."},"ropVariable":{"page":5,"name":"Reorder point — variability","formula":"ROP = d̄ × t̄ + z × σ<sub>ddlt</sub><br>Safety stock = z × σ<sub>ddlt</sub>","vars":"<b>d̄</b> = average demand per period; <b>t̄</b> = average lead time; <b>z</b> = service-level z value; <b>σ<sub>ddlt</sub></b> = standard deviation of demand during lead time. In questions that give safety stock directly, add it to expected lead-time demand."},"dlt":{"page":5,"name":"Standard deviation of demand during lead time","formula":"σ<sub>ddlt</sub> = √( t̄ × σ<sub>d</sub><sup>2</sup> + d̄<sup>2</sup> × σ<sub>t</sub><sup>2</sup> )","vars":"<b>t̄</b> = mean lead time; <b>σ<sub>d</sub></b> = demand standard deviation per period; <b>d̄</b> = mean demand per period; <b>σ<sub>t</sub></b> = lead-time standard deviation. If lead time is fixed, σ<sub>t</sub> = 0."},"safety":{"page":5,"name":"Safety stock (component of printed ROP)","formula":"Safety stock = z × σ<sub>ddlt</sub>","vars":"<b>z</b> = service-level z value; <b>σ<sub>ddlt</sub></b> = standard deviation of demand during replenishment lead time. This is the extra stock above expected lead-time demand."},"average":{"page":5,"name":"Average inventory","formula":"Average inventory = (Q/2) + z × σ<sub>ddlt</sub>","vars":"<b>Q</b> = order quantity; <b>Q/2</b> = average cycle stock; <b>z × σ<sub>ddlt</sub></b> = safety stock."},"single":{"page":5,"name":"Single-period order quantity","formula":"Q = d̄ + z × σ<sub>d</sub>","vars":"<b>Q</b> = optimal one-time order; <b>d̄</b> = expected demand in the selling period; <b>z</b> = target service-level z value; <b>σ<sub>d</sub></b> = demand standard deviation."},"tsl":{"page":5,"name":"Single-period target service level","formula":"TSL = C<sub>stockout</sub> / (C<sub>stockout</sub> + C<sub>overstock</sub>)<br>C<sub>stockout</sub> = Unit selling price − Unit cost<br>C<sub>overstock</sub> = Unit cost + Disposal cost − Salvage value","vars":"<b>TSL</b> = probability demand does not exceed the one-time order quantity; <b>C<sub>stockout</sub></b> = cost of buying too little; <b>C<sub>overstock</sub></b> = cost of buying too much."},"cp":{"page":6,"name":"Capability index — Cp","formula":"C<sub>p</sub> = Specification width / Process width = (USL − LSL) / (6σ)","vars":"<b>USL</b> = upper specification limit; <b>LSL</b> = lower specification limit; <b>σ</b> = process output standard deviation. Higher C<sub>p</sub> means a narrower spread relative to the permitted range."},"cpk":{"page":6,"name":"Capability index — Cpk","formula":"C<sub>pk</sub> = min[ (USL − X̄)/(3σ), (X̄ − LSL)/(3σ) ]","vars":"<b>USL/LSL</b> = specification limits; <b>X̄</b> = process output average; <b>σ</b> = output standard deviation; <b>min</b> = smaller of the two sides. Accounts for off-center output."},"xbar":{"page":6,"name":"X-bar control chart","formula":"Central line = X̿<br>Lower Control Limit = X̿ − A<sub>2</sub>R̄<br>Upper Control Limit = X̿ + A<sub>2</sub>R̄","vars":"<b>X̿</b> = grand average of subgroup means; <b>R̄</b> = average subgroup range; <b>A<sub>2</sub></b> = Shewhart constant selected by sample size n from page 6."},"rchart":{"page":6,"name":"R control chart","formula":"Central line = R̄<br>Lower Control Limit = D<sub>3</sub>R̄<br>Upper Control Limit = D<sub>4</sub>R̄","vars":"<b>R̄</b> = average subgroup range; <b>D<sub>3</sub></b> and <b>D<sub>4</sub></b> = Shewhart constants determined by sample size n on page 6."},"smoothing":{"page":3,"name":"Exponential smoothing","formula":"F<sub>t</sub> = F<sub>t−1</sub> + α (A<sub>t−1</sub> − F<sub>t−1</sub>)","vars":"<b>F<sub>t</sub></b> = new period forecast; <b>F<sub>t−1</sub></b> = previous forecast; <b>A<sub>t−1</sub></b> = previous period actual demand; <b>α</b> = smoothing constant (between 0 and 1)."},"utilization":{"page":3,"name":"Queue utilization","formula":"ρ = λ / μ &nbsp; (one server)<br>ρ = λ / (S × μ) &nbsp; (S parallel identical servers)","vars":"<b>λ</b> = arrival rate; <b>μ</b> = service rate per server; <b>S</b> = number of identical servers; <b>ρ</b> = share of service capacity being used."},"queue1":{"page":3,"name":"Simple queue model (Model 1)","formula":"L<sub>q</sub> = λ<sup>2</sup> / [μ(μ − λ)]<br>L<sub>s</sub> = λ / (μ − λ)<br>W<sub>q</sub> = L<sub>q</sub>/λ &nbsp; W<sub>s</sub> = L<sub>s</sub>/λ","vars":"<b>λ</b> = arrivals/time; <b>μ</b> = service completions/time; <b>L<sub>q</sub></b> = average customers waiting; <b>L<sub>s</sub></b> = average customers in system; <b>W<sub>q</sub></b> = average wait; <b>W<sub>s</sub></b> = average total time. Assumes stable single-server exponential service."},"little":{"page":3,"name":"Little’s Law relationships from queue model sheet","formula":"W<sub>q</sub> = L<sub>q</sub>/λ &nbsp;&nbsp; W<sub>s</sub> = L<sub>s</sub>/λ","vars":"<b>λ</b> = arrival rate; <b>L<sub>q</sub></b> = mean number waiting; <b>L<sub>s</sub></b> = mean number in entire system; <b>W<sub>q</sub></b> = mean queue wait; <b>W<sub>s</sub></b> = mean total time. Keep time units consistent."},"queueWait":{"page":3,"name":"Queue waiting time versus total time","formula":"W<sub>q</sub> = L<sub>q</sub>/λ &nbsp; W<sub>s</sub> = L<sub>s</sub>/λ<br>Average service time = 1/μ","vars":"<b>W<sub>q</sub></b> = queue waiting time; <b>W<sub>s</sub></b> = total system time including service; <b>μ</b> = server’s mean service rate. Total time includes waiting plus service."}};
@@ -294,9 +330,14 @@ function renderWeak(){const ws=weakKeys(),alts=freshAlternates();$('weakList').i
  $('retestBtn').disabled=alts.length===0;$('retestBtn').textContent=alts.length?`Start ${alts.length} fresh retest question(s)`:'No unused alternate retests yet';}
 function startRetest(){const arr=freshAlternates();if(!arr.length){setTab('weak');toast('No different retest questions available in this bank; no mastery was falsely awarded.');return;}startItems(arr.map(q=>q.id),'retest');}
 function startHardClass17(){
- const ids=qs.filter(x=>+x.cls===17&&x.difficulty==='exam-level').map(x=>x.id);
- if(!ids.length){toast('Class 17 challenge bank is unavailable.');return;}
- startItems(ids,'class17-exam-challenge');
+ const arr=qs.filter(x=>+x.cls===17&&x.difficulty==='exam-level');
+ const concepts=[...new Set(arr.map(q=>q.concept))];
+ const picked=concepts.map(concept=>{
+  const pool=arr.filter(q=>q.concept===concept);
+  return pool.find(q=>!seen(q))||pool[0];
+ }).filter(Boolean);
+ if(!picked.length){toast('Class 17 challenge bank is unavailable.');return;}
+ startItems(picked.map(q=>q.id),'class17-exam-challenge');
 }
 function repeatSavedSession(i=0){
  const prior=state.sessions?.[i];if(!prior?.ids?.length){toast('No completed quiz to retest yet.');return;}
